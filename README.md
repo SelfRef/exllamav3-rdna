@@ -83,6 +83,14 @@ threshold of 80 rows is still the crossover.
 
 MTP draft mode (`--draft-mode mtp`), served 30k-token prefill: 1248 t/s against 1166 on exllamav3-rocm.
 
+On 2026-12-06 the base moved to upstream v1.7.0+ (`dev` `598396db`: Qwen4 architectures, per-query / QSA attention,
+the MTP-mode fixes). Three conflicts: the recurrent host pool (kept the pinned slab, added upstream's lock), the BC
+attention output gate (the fused o_proj gate now skips the per-query form) and the decode split kernel (the RDNA3
+HIP split kernel only serves the non-per-query path). Qwen3.8-27B 4.00 bpw + DFlash2 on an RX 7900 XTX, served
+with a loaded host: prose 72.7, 8k decode 90.4, 30k prefill 1177 t/s, JSON about 178 t/s (best of 7). Qwen4-35B-A3B
+(turboderp 4.17 bpw, MTP, n-gram table in system RAM, q8 cache) on the same card: with `--draft-num-tokens 2`
+prose 94.9, JSON 134.9, 8k decode 112 t/s; 30k prefill 3608 t/s; without a draft 75.8 / 77.1 / 75.7. VRAM 22.4 G.
+
 ## What is still left
 
 During DFlash2 decode the GPU is busy ~82 % of the wall time; most of the rest are the ~5 us dispatch gaps
