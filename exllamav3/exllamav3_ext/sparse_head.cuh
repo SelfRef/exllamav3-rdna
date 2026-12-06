@@ -14,5 +14,11 @@ void sparse_head_argmax
     at::Tensor out_conf,
     at::Tensor scratch,
     const c10::optional<at::Tensor>& emb_rows,
-    const c10::optional<at::Tensor>& out_emb
+    const c10::optional<at::Tensor>& out_emb,
+    // Output transforms of the head, applied to the winning logit (out_conf)
+    float pre_scale = 1.0f,
+    float softcap = 0.0f,
+    float post_scale = 1.0f,
+    // Optional per-group (or per-column) fp16 scale (num_groups, n_alloc) when w is int8
+    const c10::optional<at::Tensor>& w_scale = c10::nullopt
 );

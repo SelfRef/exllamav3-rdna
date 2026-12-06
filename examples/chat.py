@@ -3,6 +3,7 @@ from functools import partial
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import argparse
+import time
 from pathlib import Path
 import tempfile
 import webbrowser
@@ -480,12 +481,19 @@ def main(args):
 
         # Tokenize context and trim from head if too long
         def get_input_ids(_prefix):
-            frm_context = prompt_format.format(system_prompt, context, think)
-            if _prefix:
-                frm_context += prefix
-            elif think and prompt_format.thinktag()[0] is not None and prompt_format.inject_thinktag():
-                frm_context += prompt_format.thinktag()[0]
-            ids_ = tokenizer.encode(frm_context, add_bos = add_bos, encode_special_tokens = True)
+            if isinstance(prompt_format, PromptFormat_qwen4):
+                ids_ = torch.tensor([prompt_format.format_ids(
+                    tokenizer, system_prompt, context, think,
+                    prefix = _prefix,
+                    inject_thinktag = not _prefix and think and prompt_format.inject_thinktag(),
+                )], dtype = torch.long)
+            else:
+                frm_context = prompt_format.format(system_prompt, context, think)
+                if _prefix:
+                    frm_context += _prefix
+                elif think and prompt_format.thinktag()[0] is not None and prompt_format.inject_thinktag():
+                    frm_context += prompt_format.thinktag()[0]
+                ids_ = tokenizer.encode(frm_context, add_bos = add_bos, encode_special_tokens = True)
             exp_len_ = ids_.shape[-1] + max_response_tokens + 1
             return ids_, exp_len_
 
@@ -525,6 +533,7 @@ def main(args):
             token_healing = enable_healing,
             return_logits = save_probs > 0,
             stop_on_loop = True,
+            decode_special_tokens = prompt_format.decode_special_tokens(),
             identifier = n,
         ) for n in range(num_completions)]
         generator.enqueue(jobs)
@@ -533,6 +542,7 @@ def main(args):
         saved_samples = []
 
         completions = ["" for _ in range(num_completions)]
+        finished = []  # (time of the final result, final result) per completion
 
         # Stream response
         stop_reason = None
@@ -548,6 +558,8 @@ def main(args):
                     if bid is None: continue
                     chunk = r.get("text", "")
                     completions[bid] += chunk
+                    if r["eos"]:
+                        finished.append((time.perf_counter(), r))
                     if bid != 0: continue
                     s.stream(chunk)
                     token_ids = r.get("token_ids")
@@ -616,6 +628,18 @@ def main(args):
             for i in range(num_completions):
                 print_info(f"Completion {i+1} / {num_completions}")
                 print("\n" + completions[i])
+
+            # Aggregate generation throughput: all new tokens over the span from the first completion's first
+            # generated token to the last completion's end (prefill excluded)
+            if len(finished) == num_completions:
+                total_tokens = sum(fr["new_tokens"] for _, fr in finished)
+                span = max(t for t, _ in finished) - min(t - fr["time_generate"] for t, fr in finished)
+                if span > 0:
+                    print(
+                        f"\nBatch: {col_info}{num_completions}{col_default} completions, "
+                        f"{col_info}{total_tokens:,}{col_default} tokens in {col_info}{span:.2f}{col_default} s, "
+                        f"{col_info}{total_tokens / span:.2f}{col_default} t/s aggregate"
+                    )
 
         # Add response to context
         response = s.all_text.strip()
